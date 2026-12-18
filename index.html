@@ -47,6 +47,37 @@
 <script>
 (function () {
   var ITER = 250000;
+
+  var PARTS = ['payload-01.bin', 'payload-02.bin', 'payload-03.bin'];
+  var BASES = [
+    'https://cdn.jsdelivr.net/gh/sober-liu/our-first-year-0105@main/',
+    'https://fastly.jsdelivr.net/gh/sober-liu/our-first-year-0105@main/',
+    'https://gcore.jsdelivr.net/gh/sober-liu/our-first-year-0105@main/',
+    ''
+  ];
+  async function fetchWithTimeout(url, ms) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, ms);
+    try { return await fetch(url + '?v=1001d51928', { signal: ctrl.signal }); }
+    finally { clearTimeout(timer); }
+  }
+  async function loadPayload() {
+    var lastErr = null;
+    for (var b = 0; b < BASES.length; b++) {
+      try {
+        var base = BASES[b];
+        var results = await Promise.all(PARTS.map(function (part) { return fetchWithTimeout(base + part, b === BASES.length - 1 ? 120000 : 45000); }));
+        for (var i = 0; i < results.length; i++) if (!results[i].ok) throw new Error('HTTP ' + results[i].status);
+        var arrays = await Promise.all(results.map(function (r) { return r.arrayBuffer(); }));
+        var total = 0; arrays.forEach(function (a) { total += a.byteLength; });
+        var out = new Uint8Array(total), off = 0;
+        arrays.forEach(function (a) { out.set(new Uint8Array(a), off); off += a.byteLength; });
+        return out;
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr || new Error('network');
+  }
+
   var form = document.getElementById('gateForm');
   var pw = document.getElementById('pw');
   var go = document.getElementById('go');
@@ -59,11 +90,9 @@
     var password = pw.value;
     if (!password) { say('先输入密码。'); pw.focus(); return; }
     if (!window.crypto || !crypto.subtle) { say('这个浏览器不支持解密，请换 Safari / Chrome / Edge 打开。'); return; }
-    busy = true; go.disabled = true; say('正在读取加密页面…', true);
+    busy = true; go.disabled = true; say('正在读取加密页面…（约 20MB，第一次可能要十几秒）', true);
     try {
-      var res = await fetch('payload.bin', { cache: 'no-store' });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      var buf = new Uint8Array(await res.arrayBuffer());
+      var buf = await loadPayload();
       if (buf.length < 29 || buf[0] !== 83 || buf[1] !== 89 || buf[2] !== 49) throw new Error('bad payload');
       var salt = buf.slice(3, 19), iv = buf.slice(19, 31), ct = buf.slice(31);
       var km = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
