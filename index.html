@@ -48,34 +48,49 @@
 (function () {
   var ITER = 250000;
 
-  var PARTS = ['payload-01.bin', 'payload-02.bin', 'payload-03.bin'];
+  var PARTS = ['payload-c39783c97f-01.bin', 'payload-c39783c97f-02.bin', 'payload-c39783c97f-03.bin'];
   var BASES = [
+    'https://testingcf.jsdelivr.net/gh/sober-liu/our-first-year-0105@main/',
+    'https://gcore.jsdelivr.net/gh/sober-liu/our-first-year-0105@main/',
     'https://cdn.jsdelivr.net/gh/sober-liu/our-first-year-0105@main/',
     'https://fastly.jsdelivr.net/gh/sober-liu/our-first-year-0105@main/',
-    'https://gcore.jsdelivr.net/gh/sober-liu/our-first-year-0105@main/',
     ''
   ];
-  async function fetchWithTimeout(url, ms) {
-    var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, ms);
-    try { return await fetch(url + '?v=1001d51928', { signal: ctrl.signal }); }
-    finally { clearTimeout(timer); }
+  if (!Promise.any) {
+    Promise.any = function (iter) {
+      return new Promise(function (resolve, reject) {
+        var arr = Array.from(iter), left = arr.length, done = false;
+        if (!left) { reject(new Error('empty')); return; }
+        arr.forEach(function (p) {
+          Promise.resolve(p).then(function (v) { if (!done) { done = true; resolve(v); } },
+            function (e) { left -= 1; if (left === 0) reject(e); });
+        });
+      });
+    };
+  }
+  async function fetchPart(part) {
+    var ctrls = [], timers = [];
+    try {
+      return await Promise.any(BASES.map(function (base) {
+        var ctrl = new AbortController();
+        ctrls.push(ctrl);
+        timers.push(setTimeout(function () { ctrl.abort(); }, 70000));
+        return fetch(base + part + '?v=c39783c97f', { signal: ctrl.signal }).then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.arrayBuffer();
+        });
+      }));
+    } finally {
+      ctrls.forEach(function (c) { try { c.abort(); } catch (e) {} });
+      timers.forEach(function (t) { clearTimeout(t); });
+    }
   }
   async function loadPayload() {
-    var lastErr = null;
-    for (var b = 0; b < BASES.length; b++) {
-      try {
-        var base = BASES[b];
-        var results = await Promise.all(PARTS.map(function (part) { return fetchWithTimeout(base + part, b === BASES.length - 1 ? 120000 : 45000); }));
-        for (var i = 0; i < results.length; i++) if (!results[i].ok) throw new Error('HTTP ' + results[i].status);
-        var arrays = await Promise.all(results.map(function (r) { return r.arrayBuffer(); }));
-        var total = 0; arrays.forEach(function (a) { total += a.byteLength; });
-        var out = new Uint8Array(total), off = 0;
-        arrays.forEach(function (a) { out.set(new Uint8Array(a), off); off += a.byteLength; });
-        return out;
-      } catch (e) { lastErr = e; }
-    }
-    throw lastErr || new Error('network');
+    var arrays = await Promise.all(PARTS.map(fetchPart));
+    var total = 0; arrays.forEach(function (a) { total += a.byteLength; });
+    var out = new Uint8Array(total), off = 0;
+    arrays.forEach(function (a) { out.set(new Uint8Array(a), off); off += a.byteLength; });
+    return out;
   }
 
   var form = document.getElementById('gateForm');
